@@ -30,6 +30,18 @@ export type AdminContent = {
   status: string;
   rejection_reason: string;
   updated_at: string;
+  embed_sources?: EmbedSourceDraft[];
+};
+
+type EmbedSourceDraft = {
+  id?: string;
+  label: string;
+  provider: string;
+  url: string;
+  quality: string;
+  language: string;
+  status: "active" | "inactive" | "processing" | "failed";
+  is_default: boolean;
 };
 
 type Draft = Omit<AdminContent, "id" | "status" | "rejection_reason" | "updated_at"> & { id?: string };
@@ -55,6 +67,7 @@ const emptyDraft: Draft = {
   rights_verified: false,
   featured: false,
   trending: false,
+  embed_sources: [],
 };
 
 const statusStyles: Record<string, string> = {
@@ -67,14 +80,16 @@ const statusStyles: Record<string, string> = {
 };
 
 function toDraft(item: AdminContent): Draft {
-  return { ...item };
+  return { ...item, embed_sources: item.embed_sources || [] };
 }
 
-function toPayload(draft: Draft) {
+function toPayload(draft: Draft, canManageMedia: boolean) {
+  const { embed_sources, ...content } = draft;
   return {
-    ...draft,
+    ...content,
     release_year: draft.release_year || null,
     runtime_minutes: draft.runtime_minutes || null,
+    ...(canManageMedia ? { embed_sources: embed_sources || [] } : {}),
   };
 }
 
@@ -82,12 +97,14 @@ function ContentForm({
   initial,
   busy,
   canVerifyRights,
+  canManageMedia,
   onCancel,
   onSave,
 }: {
   initial: Draft;
   busy: boolean;
   canVerifyRights: boolean;
+  canManageMedia: boolean;
   onCancel: () => void;
   onSave: (draft: Draft) => Promise<void>;
 }) {
@@ -106,6 +123,14 @@ function ContentForm({
 
   function textField<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  function updateEmbedSource(index: number, patch: Partial<EmbedSourceDraft>) {
+    const sources = draft.embed_sources || [];
+    textField("embed_sources", sources.map((source, sourceIndex) => ({
+      ...source,
+      ...(sourceIndex === index ? patch : patch.is_default ? { is_default: false } : {}),
+    })));
   }
 
   const inputClass = "mt-1.5 w-full rounded-lg border border-white/10 bg-[#0a1015] px-3 py-2.5 text-xs text-[#e4ebed] outline-none focus:border-[#63c9ad]/60";
@@ -133,6 +158,26 @@ function ContentForm({
         <label className={labelClass}>Audio languages<input className={inputClass} value={draft.audio_languages.join(", ")} onChange={(event) => textField("audio_languages", event.target.value.split(",").map((part) => part.trim()).filter(Boolean))} /></label>
         <label className={labelClass}>Subtitle languages<input className={inputClass} value={draft.subtitle_languages.join(", ")} onChange={(event) => textField("subtitle_languages", event.target.value.split(",").map((part) => part.trim()).filter(Boolean))} /></label>
       </div>
+      {canManageMedia && (
+        <section className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0c1318] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h3 className="m-0 text-xs font-semibold">Content-level embed providers</h3><p className="mb-0 mt-1 text-[9px] text-[#829097]">HTTPS URLs must match an exact hostname in PLAYBACK_EMBED_HOSTS. Sources play only after the title is published and rights are verified.</p></div>
+            <button className="rounded-md border border-white/10 px-3 py-2 text-[10px] text-[#c4cfd3] hover:text-white" type="button" onClick={() => textField("embed_sources", [...(draft.embed_sources || []), { label: "", provider: "", url: "", quality: "", language: "", status: "inactive", is_default: false }])}>+ Add provider</button>
+          </div>
+          {(draft.embed_sources || []).map((source, index) => (
+            <div className="grid gap-2 rounded-lg border border-white/[0.06] bg-[#10181e] p-3 sm:grid-cols-2 xl:grid-cols-4" key={source.id || `embed-${index}`}>
+              <input className={inputClass} aria-label="Provider label" placeholder="Label (e.g. Server 1)" maxLength={100} required value={source.label} onChange={(event) => updateEmbedSource(index, { label: event.target.value })} />
+              <input className={inputClass} aria-label="Provider name" placeholder="Provider" maxLength={100} required value={source.provider} onChange={(event) => updateEmbedSource(index, { provider: event.target.value })} />
+              <input className={`${inputClass} sm:col-span-2`} aria-label="HTTPS embed URL" placeholder="https://approved-host.example/embed/..." type="url" required maxLength={2048} value={source.url} onChange={(event) => updateEmbedSource(index, { url: event.target.value })} />
+              <input className={inputClass} aria-label="Video quality" placeholder="Quality (e.g. 1080p)" maxLength={30} value={source.quality} onChange={(event) => updateEmbedSource(index, { quality: event.target.value })} />
+              <input className={inputClass} aria-label="Audio language" placeholder="Language (e.g. en)" maxLength={35} value={source.language} onChange={(event) => updateEmbedSource(index, { language: event.target.value })} />
+              <select className={inputClass} aria-label="Provider status" value={source.status} onChange={(event) => updateEmbedSource(index, { status: event.target.value as EmbedSourceDraft["status"], is_default: event.target.value === "active" && source.is_default })}><option value="inactive">Inactive</option><option value="active">Active</option><option value="processing">Processing</option><option value="failed">Failed</option></select>
+              <label className="flex items-center gap-2 text-[10px] text-[#b6c1c5]"><input className="accent-[#63c9ad]" type="checkbox" checked={source.is_default} disabled={source.status !== "active"} onChange={(event) => updateEmbedSource(index, { is_default: event.target.checked })} />Default source</label>
+              <button className="justify-self-start rounded-md border border-rose-300/20 px-3 py-2 text-[10px] text-rose-100 hover:bg-rose-300/10" type="button" onClick={() => textField("embed_sources", (draft.embed_sources || []).filter((_, sourceIndex) => sourceIndex !== index))}>Remove provider</button>
+            </div>
+          ))}
+        </section>
+      )}
       <label className={labelClass}>Synopsis<textarea className={`${inputClass} min-h-24 resize-y`} maxLength={5000} value={draft.description} onChange={(event) => textField("description", event.target.value)} /></label>
       <div className="grid gap-3 sm:grid-cols-3">
         <label className={labelClass}>Poster image URL<input className={inputClass} type="url" maxLength={2000} value={draft.poster_url} onChange={(event) => textField("poster_url", event.target.value)} /></label>
@@ -180,12 +225,34 @@ export default function ContentWorkspace({
   const canApprove = permissions.includes("content.approve");
   const canPublish = permissions.includes("content.publish");
   const canArchive = permissions.includes("content.archive");
+  const canManageMedia = permissions.includes("media.manage");
 
   const filtered = useMemo(() => items.filter((item) => {
     const matchesType = mode === "approvals" || !type || item.type === type;
     const matchesSearch = !search || `${item.title} ${item.slug} ${item.type}`.toLowerCase().includes(search.toLowerCase());
     return matchesType && matchesSearch;
   }), [items, mode, search, type]);
+
+  async function openEditor(item: AdminContent) {
+    setCreating(false);
+    setError("");
+    if (!canManageMedia) {
+      setSelected(item);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/admin/content/${item.id}`, { cache: "no-store" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not load content details.");
+      setSelected(result as AdminContent);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load content details.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function save(draft: Draft) {
     setBusy(true);
@@ -194,7 +261,7 @@ export default function ContentWorkspace({
       const response = await fetch(draft.id ? `/api/admin/content/${draft.id}` : "/api/admin/content", {
         method: draft.id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(toPayload(draft)),
+        body: JSON.stringify(toPayload(draft, canManageMedia)),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not save content.");
@@ -259,6 +326,7 @@ export default function ContentWorkspace({
             initial={selected ? toDraft(selected) : { ...emptyDraft, type: (type || "movie") as Draft["type"] }}
             busy={busy}
             canVerifyRights={permissions.includes("content.approve")}
+            canManageMedia={canManageMedia}
             onCancel={() => { setSelected(null); setCreating(false); }}
             onSave={save}
           />
@@ -280,7 +348,7 @@ export default function ContentWorkspace({
                 <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-[#1a2429] bg-cover bg-center text-[10px] uppercase text-[#85969b]" style={item.poster_url ? { backgroundImage: `url("${item.poster_url}")` } : undefined} aria-hidden="true">{item.poster_url ? null : item.type.slice(0, 1)}</div>
                 <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h2 className="m-0 truncate text-xs font-semibold text-[#e0e8ea]">{item.title}</h2><span className="rounded bg-white/[0.05] px-2 py-1 text-[9px] capitalize text-[#a0adb1]">{item.type}</span><span className={`rounded-full px-2 py-1 text-[9px] capitalize ${statusStyles[item.status] || statusStyles.draft}`}>{item.status.replace("_", " ")}</span>{!item.rights_verified && <span className="rounded bg-amber-300/10 px-2 py-1 text-[9px] text-amber-200">Rights not confirmed</span>}</div><p className="mb-0 mt-1 truncate text-[10px] text-[#7f8e94]">/{item.slug} · Updated {new Date(item.updated_at).toLocaleDateString()}</p>{item.rejection_reason && <p className="mb-0 mt-1 text-[10px] text-rose-200">Review note: {item.rejection_reason}</p>}</div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {canUpdate && item.status !== "archived" && mode === "catalog" && <button className="rounded-md border border-white/10 px-2.5 py-2 text-[10px] text-[#c4cfd3] hover:border-white/20 hover:text-white" type="button" onClick={() => { setCreating(false); setSelected(item); }}>Edit</button>}
+                  {canUpdate && item.status !== "archived" && mode === "catalog" && <button className="rounded-md border border-white/10 px-2.5 py-2 text-[10px] text-[#c4cfd3] hover:border-white/20 hover:text-white" type="button" disabled={busy} onClick={() => void openEditor(item)}>Edit</button>}
                   {canSubmit && ["draft", "rejected"].includes(item.status) && <button className="rounded-md border border-sky-300/20 px-2.5 py-2 text-[10px] text-sky-100 hover:bg-sky-300/10 disabled:opacity-50" disabled={busy || !item.rights_verified} type="button" onClick={() => void workflow(item, "submit")}>Submit</button>}
                   {canApprove && item.status === "pending_review" && <><button className="rounded-md border border-rose-300/20 px-2.5 py-2 text-[10px] text-rose-100 hover:bg-rose-300/10" disabled={busy} type="button" onClick={() => void workflow(item, "reject")}>Reject</button><button className="rounded-md border border-emerald-300/20 px-2.5 py-2 text-[10px] text-emerald-100 hover:bg-emerald-300/10" disabled={busy} type="button" onClick={() => void workflow(item, "approve")}>Approve</button></>}
                   {canPublish && item.status === "approved" && <button className="rounded-md border border-emerald-300/20 px-2.5 py-2 text-[10px] text-emerald-100 hover:bg-emerald-300/10" disabled={busy || !item.rights_verified} type="button" onClick={() => void workflow(item, "publish")}>Publish</button>}

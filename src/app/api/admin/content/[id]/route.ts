@@ -1,11 +1,12 @@
 import { AdminError, nowIso, requireSameOrigin, requireStaffPermission } from "@/lib/admin/auth";
 import { writeAuditLog } from "@/lib/admin/audit";
 import { db } from "@/lib/admin/database";
+import { applyContentEmbedSources, parseContentEmbedSources } from "@/lib/admin/embed-sources";
 import { jsonError, optionalBoolean, optionalInteger, optionalMediaUrl, optionalString, optionalStringArray, readJsonObject, requireString } from "@/lib/admin/http";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-function encodeContent(row: Record<string, unknown>) {
+function encodeContent(row: Record<string, unknown>): Record<string, unknown> {
   return {
     ...row,
     genres: JSON.parse(String(row.genres || "[]")) as string[],
@@ -20,13 +21,35 @@ function encodeContent(row: Record<string, unknown>) {
 
 export async function GET(_request: Request, { params }: RouteContext) {
   try {
-    await requireStaffPermission("catalog.view");
+    const staff = await requireStaffPermission("catalog.view");
     const { id } = await params;
     const record = db.prepare("SELECT * FROM catalog_content WHERE id = ?").get(id) as
       | Record<string, unknown>
       | undefined;
     if (!record) throw new AdminError("Content not found.", 404);
-    return Response.json(encodeContent(record));
+    const content = encodeContent(record);
+    if (staff.permissions.includes("media.manage")) {
+      content.embed_sources = db.prepare(
+        `SELECT id, label, provider, protected_reference AS url, qualities, audio_languages,
+          status, is_default
+         FROM video_sources
+         WHERE content_id = ? AND episode_id IS NULL AND source_type = 'embed'
+         ORDER BY is_default DESC, created_at ASC, id ASC`,
+      ).all(id).map((source) => {
+        const row = source as Record<string, unknown>;
+        return {
+          id: row.id,
+          label: row.label,
+          provider: row.provider,
+          url: row.url,
+          quality: JSON.parse(String(row.qualities || "[]"))[0] || "",
+          language: JSON.parse(String(row.audio_languages || "[]"))[0] || "",
+          status: row.status,
+          is_default: Boolean(row.is_default),
+        };
+      });
+    }
+    return Response.json(content);
   } catch (error) {
     return jsonError(error);
   }
@@ -44,6 +67,11 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     if (current.status === "archived") throw new AdminError("Archived content cannot be edited.", 409);
 
     const body = await readJsonObject(request);
+    const hasEmbedSources = Object.prototype.hasOwnProperty.call(body, "embed_sources");
+    if (hasEmbedSources && !staff.permissions.includes("media.manage")) {
+      throw new AdminError("You need media management permission to edit embed sources.", 403);
+    }
+    const embedSources = hasEmbedSources ? parseContentEmbedSources(body.embed_sources) : undefined;
     const currentRightsVerified = Boolean(current.rights_verified);
     const requestedRightsVerified = optionalBoolean(body.rights_verified, "Rights verified");
     if (
@@ -79,18 +107,23 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     }
     const before = encodeContent(current);
     const assignments = Object.keys(fields).map((field) => `${field} = @${field}`).join(", ");
+    let updated: Record<string, unknown>;
     try {
-      db.prepare(
+      updated = db.transaction(() => {
+        db.prepare(
         `UPDATE catalog_content SET ${assignments}, updated_by = @updated_by, updated_at = @updated_at
          WHERE id = @id`,
-      ).run({ ...fields, updated_by: staff.id, updated_at: nowIso(), id });
+        ).run({ ...fields, updated_by: staff.id, updated_at: nowIso(), id });
+        if (embedSources) applyContentEmbedSources(db, id, staff.id, embedSources, false);
+        return db.prepare("SELECT * FROM catalog_content WHERE id = ?").get(id) as Record<string, unknown>;
+      })();
     } catch (error) {
       if (error instanceof Error && "code" in error && String(error.code).includes("CONSTRAINT_UNIQUE")) {
         throw new AdminError("That slug is already in use.", 409);
       }
       throw error;
     }
-    const after = db.prepare("SELECT * FROM catalog_content WHERE id = ?").get(id) as Record<string, unknown>;
+    const after = updated;
     writeAuditLog({
       actorId: staff.id,
       action: "content.updated",
@@ -100,7 +133,28 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       details: { before, after: encodeContent(after) },
       request,
     });
-    return Response.json(encodeContent(after));
+    const response = encodeContent(after);
+    if (embedSources) {
+      response.embed_sources = db.prepare(
+        `SELECT id, label, provider, protected_reference AS url, qualities, audio_languages,
+          status, is_default
+         FROM video_sources WHERE content_id = ? AND episode_id IS NULL AND source_type = 'embed'
+         ORDER BY is_default DESC, created_at ASC, id ASC`,
+      ).all(id).map((source) => {
+        const row = source as Record<string, unknown>;
+        return {
+          id: row.id,
+          label: row.label,
+          provider: row.provider,
+          url: row.url,
+          quality: JSON.parse(String(row.qualities || "[]"))[0] || "",
+          language: JSON.parse(String(row.audio_languages || "[]"))[0] || "",
+          status: row.status,
+          is_default: Boolean(row.is_default),
+        };
+      });
+    }
+    return Response.json(response);
   } catch (error) {
     return jsonError(error);
   }

@@ -65,8 +65,11 @@ export default function WatchPlayer({
         const result = await response.json() as { sources?: PlaybackSource[]; error?: string };
         if (!response.ok) throw new Error(result.error || "Playback sources could not be loaded.");
         if (!Array.isArray(result.sources)) throw new Error("The playback service returned an invalid response.");
-        setSources(result.sources);
-        setActiveSourceId(result.sources[0]?.id ?? "");
+        const orderedSources = [...result.sources].sort(
+          (left, right) => Number(Boolean(right.isDefault)) - Number(Boolean(left.isDefault)),
+        );
+        setSources(orderedSources);
+        setActiveSourceId(orderedSources.find((source) => source.isDefault)?.id ?? orderedSources[0]?.id ?? "");
       } catch (error) {
         if (controller.signal.aborted) return;
         setSourceError(error instanceof Error ? error.message : "Playback sources could not be loaded.");
@@ -283,7 +286,9 @@ export default function WatchPlayer({
         <div className="min-w-0">
           <p className="truncate text-[11px] font-medium text-[#dfe5e5]">{title}</p>
           <p className="mt-1 text-[9px] text-[#829096]">
-            {sourceError || (sources.length ? "Licensed playback source" : "Streamhub player")}
+            {sourceError || (activeSource
+              ? [activeSource.provider, activeSource.quality, activeSource.language].filter(Boolean).join(" · ") || "Licensed playback source"
+              : sources.length ? "Licensed playback source" : "Streamhub player")}
           </p>
         </div>
         {sources.length > 1 && (
@@ -296,11 +301,11 @@ export default function WatchPlayer({
               setDuration(0);
               setPlaying(false);
             }} aria-label="Choose playback source">
-              {sources.map((source) => <option key={source.id} value={source.id}>{source.label}{source.quality ? ` · ${source.quality}` : ""}</option>)}
+              {sources.map((source) => <option key={source.id} value={source.id}>{source.label}{source.provider ? ` · ${source.provider}` : ""}{source.quality ? ` · ${source.quality}` : ""}{source.isDefault ? " · Default" : ""}</option>)}
             </select>
           </label>
         )}
-        {activeSource && sources.length === 1 && <span className="rounded-full border border-white/10 px-2.5 py-1 text-[9px] text-[#bbc4c5]">{activeSource.label}{activeSource.quality ? ` · ${activeSource.quality}` : ""}</span>}
+        {activeSource && sources.length === 1 && <span className="rounded-full border border-white/10 px-2.5 py-1 text-[9px] text-[#bbc4c5]">{activeSource.label}{activeSource.quality ? ` · ${activeSource.quality}` : ""}{activeSource.language ? ` · ${activeSource.language}` : ""}</span>}
         {!loadingSources && sourceError && <p className="w-full text-[10px] text-rose-200" role="alert">{sourceError}</p>}
       </div>
     </section>

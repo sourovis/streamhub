@@ -1,6 +1,7 @@
 import { AdminError, hashPassword, nowIso, requireSameOrigin, requireStaffPermission } from "@/lib/admin/auth";
 import { writeAuditLog } from "@/lib/admin/audit";
 import { db } from "@/lib/admin/database";
+import { parseAllowedEmbedHosts, validateEmbedUrl } from "@/lib/playback/embed-validation";
 import { jsonError, optionalBoolean, optionalInteger, optionalMediaUrl, optionalString, readJsonObject, requireEnum, requireString } from "@/lib/admin/http";
 import { permissionKeys, type PermissionKey } from "@/lib/admin/permissions";
 import { canGrantPermissions } from "@/lib/admin/policy";
@@ -76,10 +77,32 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         const label = body.label === undefined ? String(current.label) : requireString(body.label, "Label", 100);
         const provider = body.provider === undefined ? String(current.provider) : requireString(body.provider, "Provider", 100);
         const status = body.status === undefined ? String(current.status) : requireEnum(body.status, "Source status", ["active", "inactive", "processing", "failed"] as const);
-        const sourceType = body.source_type === undefined ? String(current.source_type) : requireEnum(body.source_type, "Source type", ["hosted_file", "approved_provider", "hls", "dash"] as const);
-        db.prepare("UPDATE video_sources SET label = ?, provider = ?, protected_reference = ?, status = ?, source_type = ?, updated_at = ? WHERE id = ?").run(label, provider, reference, status, sourceType, timestamp, id);
+        const sourceType = body.source_type === undefined ? String(current.source_type) : requireEnum(body.source_type, "Source type", ["hosted_file", "approved_provider", "hls", "dash", "embed"] as const);
+        const isDefault = body.is_default === undefined
+          ? Boolean(current.is_default) && status === "active"
+          : optionalBoolean(body.is_default, "Default source");
+        if (isDefault && status !== "active") throw new AdminError("A default source must be active.", 400);
+        let safeReference = reference;
+        if (sourceType === "embed") {
+          try {
+            safeReference = validateEmbedUrl(reference, parseAllowedEmbedHosts(process.env.PLAYBACK_EMBED_HOSTS));
+          } catch (error) {
+            throw new AdminError(error instanceof Error ? error.message : "Embed URL is invalid.", 400);
+          }
+        }
+        db.transaction(() => {
+          if (isDefault) {
+            db.prepare(
+              "UPDATE video_sources SET is_default = 0 WHERE content_id = ? AND episode_id IS ?",
+            ).run(current.content_id, current.episode_id);
+          }
+          db.prepare(
+            `UPDATE video_sources SET label = ?, provider = ?, protected_reference = ?,
+             status = ?, source_type = ?, is_default = ?, updated_at = ? WHERE id = ?`,
+          ).run(label, provider, safeReference, status, sourceType, Number(isDefault), timestamp, id);
+        })();
         writeAuditLog({ actorId: staff.id, action: "media.source.updated", targetType: "video_source", targetId: id, summary: `Updated video source ${label}.`, request });
-        return Response.json({ id, label, provider, source_type: sourceType, status, protected_reference: "Protected reference stored", updated_at: timestamp });
+        return Response.json({ id, label, provider, source_type: sourceType, status, is_default: isDefault, protected_reference: "Protected reference stored", updated_at: timestamp });
       }
       case "subtitles": {
         const staff = await requireStaffPermission("media.manage");

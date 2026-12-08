@@ -3,7 +3,10 @@ import "server-only";
 import { createHash, randomBytes, randomUUID, scrypt as nodeScrypt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { db } from "./database";
+import { AdminError } from "./errors";
 import type { PermissionKey, StaffRole } from "./permissions";
+
+export { AdminError } from "./errors";
 
 function scrypt(
   password: string,
@@ -31,16 +34,6 @@ export type StaffIdentity = {
   active: boolean;
   permissions: PermissionKey[];
 };
-
-export class AdminError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "AdminError";
-  }
-}
 
 export function nowIso() {
   return new Date().toISOString();

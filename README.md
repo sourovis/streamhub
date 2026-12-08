@@ -24,7 +24,7 @@ Provider-backed IDs are prefixed (`tmdb-movie-`, `tmdb-tv-`, or `jikan-anime-`);
 
 Movie and episode detail pages link to `/watch/movie/:id` and `/watch/series/:id`. The watch page supports MP4, HLS, MPEG-DASH, and licensed embeds. HLS and DASH use their respective browser playback engines; embed hosts are restricted to the configured allow-list. TMDB and Jikan provide catalog metadata only, not video streams.
 
-Playback sources are configured without a database using the server-only `PLAYBACK_SOURCES_JSON` variable. Use a JSON array with this shape:
+Environment-configured playback sources remain available as a fallback through the server-only `PLAYBACK_SOURCES_JSON` variable. Use a JSON array with this shape:
 
 ```json
 [
@@ -48,7 +48,7 @@ Playback sources are configured without a database using the server-only `PLAYBA
 ]
 ```
 
-Set `PLAYBACK_EMBED_HOSTS` to a comma-separated list of exact embed hostnames, such as `player.example.com`. Playback URLs must be HTTPS; embeds from hosts not on this list are rejected. Keep this configuration server-side and use only streams and embeds you are licensed to distribute. A missing source displays an intentional “not configured yet” state; it does not fabricate a playable stream. For short-lived signed URLs or a larger catalog, replace the config-backed provider in `src/lib/playback/service.ts` with a rights-aware service later.
+Set `PLAYBACK_EMBED_HOSTS` to a comma-separated list of exact embed hostnames, such as `player.example.com`; wildcards are not supported. Embed URLs must use HTTPS, contain no credentials, and match an approved hostname exactly. Database-managed embeds are also revalidated against this allow-list whenever playback is requested. The server does not fetch or proxy embed URLs.
 
 ## Admin dashboard
 
@@ -67,6 +67,8 @@ Visit `/admin` to use the staff dashboard. It includes a catalog workspace and a
 Staff passwords must be at least 12 characters and include a number. Sessions use secure, HttpOnly cookies in production and are looked up server-side. Login attempts are rate-limited. Set `ADMIN_TRUST_PROXY_HEADERS=true` only when deployed behind a trusted reverse proxy that correctly sets `X-Forwarded-For`.
 
 Admin-created catalog records are not visible publicly until rights are verified, the record is approved, and it is published. Only content meeting those conditions is included in public catalog queries. Subtitle uploads are private and limited to SRT/WebVTT files of up to 2 MB.
+
+Staff with `media.manage` can manage content-level embeds in the catalog editor and episode-specific embeds in the Media workspace. Sources can be activated/deactivated and one active default can be selected per content or episode. Episode providers take precedence over content-level providers; content-level providers are used as fallback for published episodes without their own active provider. Playback only returns sources for published content with verified rights and, for series, a published episode belonging to that content. Source URLs are returned only to authorized media managers in the admin API; the public playback endpoint returns only eligible active sources. SQLite migration 3 preserves existing video-source records while enabling embeds and defaults.
 
 ### Deployment notes and scope
 

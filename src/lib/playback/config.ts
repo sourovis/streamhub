@@ -6,8 +6,10 @@ export type PlaybackSource = {
   label: string;
   kind: PlaybackKind;
   url: string;
+  provider?: string;
   quality?: string;
   language?: string;
+  isDefault?: boolean;
 };
 
 export type PlaybackLookup = {
@@ -44,14 +46,16 @@ function parseSource(value: unknown, allowedEmbedHosts: Set<string>): PlaybackSo
     throw new PlaybackConfigurationError("Every playback source must be an object.");
   }
 
-  const { id, label, kind, url, quality, language } = value;
+  const { id, label, kind, url, provider, quality, language, isDefault } = value;
   if (
     typeof id !== "string" || !id.trim() || id.length > 100 ||
     typeof label !== "string" || !label.trim() || label.length > 100 ||
     typeof url !== "string" || url.length > 4096 ||
     (kind !== "hls" && kind !== "dash" && kind !== "mp4" && kind !== "embed") ||
+    (provider !== undefined && (typeof provider !== "string" || provider.length > 100)) ||
     (quality !== undefined && (typeof quality !== "string" || quality.length > 30)) ||
-    (language !== undefined && (typeof language !== "string" || language.length > 35))
+    (language !== undefined && (typeof language !== "string" || language.length > 35)) ||
+    (isDefault !== undefined && typeof isDefault !== "boolean")
   ) {
     throw new PlaybackConfigurationError("A playback source has invalid fields.");
   }
@@ -74,8 +78,10 @@ function parseSource(value: unknown, allowedEmbedHosts: Set<string>): PlaybackSo
     label: label.trim(),
     kind,
     url: parsedUrl.toString(),
+    ...(provider ? { provider: provider.trim() } : {}),
     ...(quality ? { quality } : {}),
     ...(language ? { language } : {}),
+    ...(isDefault ? { isDefault: true } : {}),
   };
 }
 
@@ -138,6 +144,40 @@ export function getPlaybackSourcesFromConfig(
     entry.mediaType === lookup.mediaType &&
     entry.season === lookup.season &&
     entry.episode === lookup.episode
+  );
+  return match?.sources ?? [];
+}
+
+export function getContentPlaybackSourcesFromConfig(
+  config: string | undefined,
+  embedHosts: string | undefined,
+  lookup: PlaybackLookup,
+): PlaybackSource[] {
+  if (lookup.mediaType !== "series" || lookup.season === undefined || lookup.episode === undefined) return [];
+  if (!config?.trim()) return [];
+
+  let parsedConfig: unknown;
+  try {
+    parsedConfig = JSON.parse(config);
+  } catch {
+    throw new PlaybackConfigurationError("PLAYBACK_SOURCES_JSON must contain valid JSON.");
+  }
+  if (!Array.isArray(parsedConfig)) {
+    throw new PlaybackConfigurationError("PLAYBACK_SOURCES_JSON must be a JSON array.");
+  }
+
+  const allowedEmbedHosts = new Set(
+    (embedHosts || "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const entries = parsedConfig.map((entry) => parseEntry(entry, allowedEmbedHosts));
+  const match = entries.find((entry) =>
+    entry.contentId === lookup.contentId &&
+    entry.mediaType === lookup.mediaType &&
+    entry.season === undefined &&
+    entry.episode === undefined
   );
   return match?.sources ?? [];
 }

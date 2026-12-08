@@ -7,12 +7,13 @@ import {
 } from "@/lib/admin/auth";
 import { writeAuditLog } from "@/lib/admin/audit";
 import { db } from "@/lib/admin/database";
+import { applyContentEmbedSources, parseContentEmbedSources } from "@/lib/admin/embed-sources";
 import { jsonError, optionalBoolean, optionalInteger, optionalMediaUrl, optionalString, optionalStringArray, readJsonObject, requireEnum, requireString } from "@/lib/admin/http";
 
 const contentTypes = ["movie", "series", "anime"] as const;
 const allowedOrder = new Set(["created_at", "updated_at", "title", "release_year"]);
 
-function mapContent(row: Record<string, unknown>) {
+function mapContent(row: Record<string, unknown>): Record<string, unknown> {
   return {
     ...row,
     genres: JSON.parse(String(row.genres || "[]")) as string[],
@@ -88,6 +89,11 @@ export async function POST(request: Request) {
     requireSameOrigin(request);
     const staff = await requireStaffPermission("catalog.create");
     const body = await readJsonObject(request);
+    const hasEmbedSources = Object.prototype.hasOwnProperty.call(body, "embed_sources");
+    if (hasEmbedSources && !staff.permissions.includes("media.manage")) {
+      throw new AdminError("You need media management permission to edit embed sources.", 403);
+    }
+    const embedSources = hasEmbedSources ? parseContentEmbedSources(body.embed_sources) : undefined;
     const type = requireEnum(body.type, "Content type", contentTypes);
     const title = requireString(body.title, "Title", 200);
     const slug = requireString(body.slug, "Slug", 180).toLowerCase();
@@ -102,41 +108,47 @@ export async function POST(request: Request) {
     }
     const id = randomUUID();
     const timestamp = nowIso();
-    db.prepare(
-      `INSERT INTO catalog_content
+    let savedEmbedSources: unknown[] | undefined;
+    db.transaction(() => {
+      db.prepare(
+        `INSERT INTO catalog_content
         (id, type, title, slug, original_title, description, poster_url, backdrop_url, thumbnail_url,
          release_year, runtime_minutes, genres, tags, content_rating, country, language,
          audio_languages, subtitle_languages, anime_type, rights_verified, featured, trending,
          status, created_by, updated_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`,
-    ).run(
-      id,
-      type,
-      title,
-      slug,
-      optionalString(body.original_title, "Original title", 200),
-      optionalString(body.description, "Description", 5000),
-      optionalMediaUrl(body.poster_url, "Poster URL", 2000),
-      optionalMediaUrl(body.backdrop_url, "Backdrop URL", 2000),
-      optionalMediaUrl(body.thumbnail_url, "Thumbnail URL", 2000),
-      year,
-      runtime,
-      JSON.stringify(optionalStringArray(body.genres, "Genres")),
-      JSON.stringify(optionalStringArray(body.tags, "Tags")),
-      optionalString(body.content_rating, "Content rating", 30),
-      optionalString(body.country, "Country", 100),
-      optionalString(body.language, "Language", 50),
-      JSON.stringify(optionalStringArray(body.audio_languages, "Audio languages")),
-      JSON.stringify(optionalStringArray(body.subtitle_languages, "Subtitle languages")),
-      optionalString(body.anime_type, "Anime type", 30),
-      Number(rightsVerified),
-      Number(optionalBoolean(body.featured, "Featured")),
-      Number(optionalBoolean(body.trending, "Trending")),
-      staff.id,
-      staff.id,
-      timestamp,
-      timestamp,
-    );
+      ).run(
+        id,
+        type,
+        title,
+        slug,
+        optionalString(body.original_title, "Original title", 200),
+        optionalString(body.description, "Description", 5000),
+        optionalMediaUrl(body.poster_url, "Poster URL", 2000),
+        optionalMediaUrl(body.backdrop_url, "Backdrop URL", 2000),
+        optionalMediaUrl(body.thumbnail_url, "Thumbnail URL", 2000),
+        year,
+        runtime,
+        JSON.stringify(optionalStringArray(body.genres, "Genres")),
+        JSON.stringify(optionalStringArray(body.tags, "Tags")),
+        optionalString(body.content_rating, "Content rating", 30),
+        optionalString(body.country, "Country", 100),
+        optionalString(body.language, "Language", 50),
+        JSON.stringify(optionalStringArray(body.audio_languages, "Audio languages")),
+        JSON.stringify(optionalStringArray(body.subtitle_languages, "Subtitle languages")),
+        optionalString(body.anime_type, "Anime type", 30),
+        Number(rightsVerified),
+        Number(optionalBoolean(body.featured, "Featured")),
+        Number(optionalBoolean(body.trending, "Trending")),
+        staff.id,
+        staff.id,
+        timestamp,
+        timestamp,
+      );
+      if (embedSources) {
+        savedEmbedSources = applyContentEmbedSources(db, id, staff.id, embedSources, false) as unknown[];
+      }
+    })();
     writeAuditLog({
       actorId: staff.id,
       action: "content.created",
@@ -146,7 +158,9 @@ export async function POST(request: Request) {
       request,
     });
     const record = db.prepare("SELECT * FROM catalog_content WHERE id = ?").get(id) as Record<string, unknown>;
-    return Response.json(mapContent(record), { status: 201 });
+    const response = mapContent(record);
+    if (savedEmbedSources) response.embed_sources = savedEmbedSources;
+    return Response.json(response, { status: 201 });
   } catch (error) {
     if (error instanceof Error && "code" in error && String(error.code).includes("CONSTRAINT_UNIQUE")) {
       return Response.json({ error: "That slug is already in use." }, { status: 409 });

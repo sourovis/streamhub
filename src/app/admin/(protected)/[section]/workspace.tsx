@@ -28,6 +28,8 @@ export default function AdminModuleWorkspace({
   const [items, setItems] = useState<RecordRow[]>([]);
   const [relatedContent, setRelatedContent] = useState<RecordRow[]>([]);
   const [relatedEpisodes, setRelatedEpisodes] = useState<RecordRow[]>([]);
+  const [sourceParentId, setSourceParentId] = useState("");
+  const [subtitleParentId, setSubtitleParentId] = useState("");
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -142,6 +144,7 @@ export default function AdminModuleWorkspace({
       if (!response.ok) throw new Error(result.error || "Subtitle upload failed.");
       setNotice("Subtitle uploaded to private storage.");
       form.reset();
+      setSubtitleParentId("");
       await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Subtitle upload failed.");
@@ -209,15 +212,15 @@ export default function AdminModuleWorkspace({
 
       {section === "media" && (
         <>
-          <section className="mb-5 rounded-xl border border-white/8#10171d] p-5">
-            <h2 className="mb-1 text-sm font-semibold">Attach authorized video source</h2><p className="mb-4 text-[10px] text-[#829097]">Only add media you are licensed or authorized to distribute. Source references are stored privately and never returned to the browser.</p>
-            <form className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" onSubmit={async (event) => { event.preventDefault(); const data = new FormData(event.currentTarget); const result = await send("sources", "POST", null, { content_id: field(data.get("content_id")), episode_id: field(data.get("episode_id")), label: field(data.get("label")), provider: field(data.get("provider")), source_type: field(data.get("source_type")), protected_reference: field(data.get("protected_reference")), qualities: field(data.get("qualities")).split(",").map((value) => value.trim()).filter(Boolean), audio_languages: field(data.get("audio_languages")).split(",").map((value) => value.trim()).filter(Boolean) }); if (result) event.currentTarget.reset(); }}>
-              <select className={inputClass} name="content_id" required defaultValue=""><option value="" disabled>Select parent content</option>{relatedContent.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title)} ({String(item.type)})</option>)}</select>
-              <select className={inputClass} name="episode_id" defaultValue=""><option value="">Movie / series-level source</option>{relatedEpisodes.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.content_title)} · E{String(item.episode_number)} {String(item.title)}</option>)}</select>
+          <section className="mb-5 rounded-xl border border-white/[0.08] bg-[#10171d] p-5">
+            <h2 className="mb-1 text-sm font-semibold">Attach authorized video source</h2><p className="mb-4 text-[10px] text-[#829097]">Only add media you are licensed or authorized to distribute. Source references are visible only to staff with media management permission and never appear in the public catalog.</p>
+            <form className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" onSubmit={async (event) => { event.preventDefault(); const data = new FormData(event.currentTarget); const result = await send("sources", "POST", null, { content_id: field(data.get("content_id")), episode_id: field(data.get("episode_id")), label: field(data.get("label")), provider: field(data.get("provider")), source_type: field(data.get("source_type")), protected_reference: field(data.get("protected_reference")), qualities: field(data.get("qualities")).split(",").map((value) => value.trim()).filter(Boolean), audio_languages: field(data.get("audio_languages")).split(",").map((value) => value.trim()).filter(Boolean) }); if (result) { event.currentTarget.reset(); setSourceParentId(""); } }}>
+              <select className={inputClass} name="content_id" required value={sourceParentId} onChange={(event) => setSourceParentId(event.target.value)}><option value="" disabled>Select parent content</option>{relatedContent.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title)} ({String(item.type)})</option>)}</select>
+              <select className={inputClass} name="episode_id" defaultValue=""><option value="">Movie / series-level source</option>{relatedEpisodes.filter((item) => String(item.content_id) === sourceParentId).map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.content_title)} · E{String(item.episode_number)} {String(item.title)}</option>)}</select>
               <input className={inputClass} name="label" placeholder="Source label" required maxLength={100} />
               <input className={inputClass} name="provider" placeholder="Provider name" required maxLength={100} />
-              <select className={inputClass} name="source_type"><option value="hosted_file">Hosted file</option><option value="approved_provider">Approved external provider</option><option value="hls">HLS manifest</option><option value="dash">DASH manifest</option></select>
-              <input className={inputClass} name="protected_reference" placeholder="HTTPS URL or private storage key" required maxLength={2048} />
+              <select className={inputClass} name="source_type"><option value="hosted_file">Hosted file</option><option value="approved_provider">Approved external provider</option><option value="hls">HLS manifest</option><option value="dash">DASH manifest</option><option value="embed">Allow-listed embed</option></select>
+              <input className={inputClass} name="protected_reference" placeholder="HTTPS URL, embed URL, or private storage key" required maxLength={2048} />
               <input className={inputClass} name="qualities" placeholder="Available qualities (comma-separated)" />
               <input className={inputClass} name="audio_languages" placeholder="Audio languages (comma-separated)" />
               <button className="rounded-lg bg-[#c9f3df] px-4 py-2 text-[10px] font-semibold text-[#10231a] sm:col-span-2 xl:col-span-4" disabled={busy}>Save source</button>
@@ -226,15 +229,59 @@ export default function AdminModuleWorkspace({
           <section className="mb-5 rounded-xl border border-white/[0.08] bg-[#10171d] p-5">
             <h2 className="mb-1 text-sm font-semibold">Upload subtitle file</h2><p className="mb-4 text-[10px] text-[#829097]">SRT/WebVTT only, maximum 2 MB. Files stay in server-private storage; no public file URL is created.</p>
             <form className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" onSubmit={(event) => void uploadSubtitle(event)}>
-              <select className={inputClass} name="content_id" required defaultValue=""><option value="" disabled>Select parent content</option>{relatedContent.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title)}</option>)}</select>
-              <select className={inputClass} name="episode_id" defaultValue=""><option value="">Content-level subtitle</option>{relatedEpisodes.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.content_title)} · E{String(item.episode_number)}</option>)}</select>
+              <select className={inputClass} name="content_id" required value={subtitleParentId} onChange={(event) => setSubtitleParentId(event.target.value)}><option value="" disabled>Select parent content</option>{relatedContent.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.title)}</option>)}</select>
+              <select className={inputClass} name="episode_id" defaultValue=""><option value="">Content-level subtitle</option>{relatedEpisodes.filter((item) => String(item.content_id) === subtitleParentId).map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.content_title)} · E{String(item.episode_number)}</option>)}</select>
               <input className={inputClass} name="label" placeholder="Track label" required maxLength={100} />
               <input className={inputClass} name="language" placeholder="Language (e.g. en-US)" required pattern="[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*" />
               <input className={`${inputClass} file:mr-2 file:rounded file:border-0 file:bg-[#24343b] file:px-2 file:py-1 file:text-[10px]`} name="file" type="file" accept=".srt,.vtt,text/vtt,text/plain" required />
               <button className="rounded-lg bg-[#c9f3df] px-4 py-2 text-[10px] font-semibold text-[#10231a] sm:col-span-2 xl:col-span-5" disabled={busy}>{busy ? "Uploading..." : "Upload subtitle"}</button>
             </form>
           </section>
-          <RecordList items={items} render={(item) => <div className="flex w-full flex-wrap items-center gap-2"><strong className="text-xs">{String(item.label)}</strong><span className="text-[10px] text-[#8b989f]">{String(item.provider || item.language)} · {String(item.source_type || item.format || "").toUpperCase()}</span><span className="text-[10px] text-[#718087]">{String(item.protected_reference || "Private subtitle file")}</span><Status status={String(item.status || "stored")} /><button className={`${buttonClass} ml-auto`} type="button" onClick={() => { if (window.confirm(`Remove ${String(item.label)}?`)) void send(String(item._resource), "DELETE", String(item.id), {}); }}>Remove</button></div>} />
+          <RecordList items={items} render={(item) => item._resource === "sources" ? (
+            <div className="w-full space-y-3">
+              <div className="flex w-full flex-wrap items-center gap-2">
+                <strong className="text-xs">{String(item.label)}</strong>
+                <span className="text-[10px] text-[#8b989f]">{String(item.provider)} · {String(item.source_type).toUpperCase()}</span>
+                <span className="text-[10px] text-[#718087]">{String(item.content_title)}{item.episode_title ? ` · ${String(item.episode_title)}` : " · Content-level"}</span>
+                <Status status={String(item.status)} />
+                {item.is_default && <span className="rounded-full bg-emerald-300/10 px-2 py-1 text-[9px] text-emerald-100">Default</span>}
+                <div className="ml-auto flex gap-2">
+                  <button className={buttonClass} type="button" onClick={() => void send("sources", "PATCH", String(item.id), { status: item.status === "active" ? "inactive" : "active" })}>{item.status === "active" ? "Deactivate" : "Activate"}</button>
+                  {item.status === "active" && !item.is_default && <button className={buttonClass} type="button" onClick={() => void send("sources", "PATCH", String(item.id), { is_default: true })}>Set default</button>}
+                  <button className={buttonClass} type="button" onClick={() => { if (window.confirm(`Remove ${String(item.label)}?`)) void send("sources", "DELETE", String(item.id), {}); }}>Remove</button>
+                </div>
+              </div>
+              <details className="rounded-lg border border-white/[0.06] bg-[#0d1419] p-3">
+                <summary className="cursor-pointer text-[10px] text-[#9ba8ad]">Edit source details</summary>
+                <form className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4" onSubmit={(event) => {
+                  event.preventDefault();
+                  const data = new FormData(event.currentTarget);
+                  void send("sources", "PATCH", String(item.id), {
+                    label: field(data.get("label")),
+                    provider: field(data.get("provider")),
+                    source_type: field(data.get("source_type")),
+                    protected_reference: field(data.get("protected_reference")),
+                    qualities: field(data.get("qualities")).split(",").map((value) => value.trim()).filter(Boolean),
+                    audio_languages: field(data.get("audio_languages")).split(",").map((value) => value.trim()).filter(Boolean),
+                    status: field(data.get("status")),
+                    is_default: data.get("is_default") === "on",
+                  });
+                }}>
+                  <input className={inputClass} name="label" aria-label="Source label" required maxLength={100} defaultValue={String(item.label)} />
+                  <input className={inputClass} name="provider" aria-label="Provider" required maxLength={100} defaultValue={String(item.provider)} />
+                  <select className={inputClass} name="source_type" aria-label="Source type" defaultValue={String(item.source_type)}><option value="hosted_file">Hosted file</option><option value="approved_provider">Approved external provider</option><option value="hls">HLS</option><option value="dash">DASH</option><option value="embed">Embed</option></select>
+                  <select className={inputClass} name="status" aria-label="Source status" defaultValue={String(item.status)}><option value="inactive">Inactive</option><option value="active">Active</option><option value="processing">Processing</option><option value="failed">Failed</option></select>
+                  <input className={`${inputClass} sm:col-span-2 xl:col-span-4`} name="protected_reference" aria-label="Protected source URL" required maxLength={2048} defaultValue={String(item.protected_reference)} />
+                  <input className={inputClass} name="qualities" aria-label="Video qualities" placeholder="Qualities (comma-separated)" defaultValue={Array.isArray(item.qualities) ? item.qualities.join(", ") : ""} />
+                  <input className={inputClass} name="audio_languages" aria-label="Audio languages" placeholder="Languages (comma-separated)" defaultValue={Array.isArray(item.audio_languages) ? item.audio_languages.join(", ") : ""} />
+                  <label className="flex items-center gap-2 text-[10px] text-[#b6c1c5]"><input className="accent-[#63c9ad]" name="is_default" type="checkbox" defaultChecked={Boolean(item.is_default)} />Default source (must be active)</label>
+                  <button className="rounded-lg bg-[#c9f3df] px-4 py-2 text-[10px] font-semibold text-[#10231a]" disabled={busy}>Save source changes</button>
+                </form>
+              </details>
+            </div>
+          ) : (
+            <div className="flex w-full flex-wrap items-center gap-2"><strong className="text-xs">{String(item.label)}</strong><span className="text-[10px] text-[#8b989f]">{String(item.provider || item.language)} · {String(item.format || "").toUpperCase()}</span><Status status={String(item.status || "stored")} /><button className={`${buttonClass} ml-auto`} type="button" onClick={() => { if (window.confirm(`Remove ${String(item.label)}?`)) void send("subtitles", "DELETE", String(item.id), {}); }}>Remove</button></div>
+          )} />
         </>
       )}
 

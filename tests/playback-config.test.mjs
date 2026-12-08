@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getPlaybackSourcesFromConfig } from "../src/lib/playback/config.ts";
+import {
+  getContentPlaybackSourcesFromConfig,
+  getPlaybackSourcesFromConfig,
+} from "../src/lib/playback/config.ts";
 
 const contentId = "tmdb-movie-1300968";
 
@@ -76,4 +79,24 @@ test("series playback configuration requires an exact season and episode", () =>
     season: 2,
     episode: 4,
   }), /both season and episode/);
+});
+
+test("content-level series sources remain available as episode fallbacks", () => {
+  const config = JSON.stringify([{
+    contentId: "tmdb-tv-123",
+    mediaType: "series",
+    sources: [{
+      id: "series-default",
+      label: "Main server",
+      provider: "Licensed partner",
+      kind: "embed",
+      url: "https://player.example.test/show",
+      isDefault: true,
+    }],
+  }]);
+  const lookup = { contentId: "tmdb-tv-123", mediaType: "series", season: 1, episode: 2 };
+  assert.deepEqual(getPlaybackSourcesFromConfig(config, "player.example.test", lookup), []);
+  const fallback = getContentPlaybackSourcesFromConfig(config, "player.example.test", lookup);
+  assert.equal(fallback[0].isDefault, true);
+  assert.equal(fallback[0].provider, "Licensed partner");
 });

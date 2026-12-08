@@ -4,6 +4,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { permissionKeys, roleNames, rolePermissions } from "./permissions";
+import { migrateVideoSources } from "./video-source-migration";
 
 const databasePath = path.resolve(
   process.env.ADMIN_DB_PATH || path.join(process.cwd(), "data", "streamhub-admin.sqlite"),
@@ -135,12 +136,13 @@ db.exec(`
     episode_id TEXT REFERENCES episodes(id) ON DELETE CASCADE,
     label TEXT NOT NULL,
     provider TEXT NOT NULL,
-    source_type TEXT NOT NULL CHECK (source_type IN ('hosted_file', 'approved_provider', 'hls', 'dash')),
+    source_type TEXT NOT NULL CHECK (source_type IN ('hosted_file', 'approved_provider', 'hls', 'dash', 'embed')),
     protected_reference TEXT NOT NULL,
     qualities TEXT NOT NULL DEFAULT '[]',
     audio_languages TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'inactive'
       CHECK (status IN ('active', 'inactive', 'processing', 'failed')),
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1) AND (is_default = 0 OR status = 'active')),
     created_by TEXT NOT NULL REFERENCES staff_users(id),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -234,6 +236,7 @@ db.exec(`
 `);
 
 db.prepare("INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (1, ?)").run(new Date().toISOString());
+migrateVideoSources(db, new Date().toISOString());
 
 const roleLabels = {
   super_admin: "Super Admin",

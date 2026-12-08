@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { AdminError, hashPassword, nowIso, requireSameOrigin, requireStaffPermission } from "@/lib/admin/auth";
 import { writeAuditLog } from "@/lib/admin/audit";
 import { db } from "@/lib/admin/database";
+import { parseAllowedEmbedHosts, validateEmbedUrl } from "@/lib/playback/embed-validation";
 import { jsonError, optionalBoolean, optionalInteger, optionalMediaUrl, optionalString, readJsonObject, requireEnum, requireString } from "@/lib/admin/http";
 import type { PermissionKey } from "@/lib/admin/permissions";
 import { canGrantPermissions } from "@/lib/admin/policy";
@@ -66,12 +67,16 @@ function rowsFor(resource: Resource, request: Request) {
       ).all(search, `%${search}%`, `%${search}%`);
     case "sources":
       return db.prepare(
-        `SELECT id, content_id, episode_id, label, provider, source_type, qualities,
-         audio_languages, status, created_at, updated_at, 'Protected reference stored' AS protected_reference
-         FROM video_sources
-         WHERE (? = '' OR label LIKE ? OR provider LIKE ?)
-         ORDER BY updated_at DESC LIMIT 250`,
-      ).all(search, `%${search}%`, `%${search}%`).map((row) => {
+        `SELECT v.id, v.content_id, v.episode_id, c.title AS content_title,
+         e.title AS episode_title, v.label, v.provider, v.source_type, v.qualities,
+         v.audio_languages, v.status, v.is_default, v.created_at, v.updated_at,
+         v.protected_reference
+         FROM video_sources v
+         JOIN catalog_content c ON c.id = v.content_id
+         LEFT JOIN episodes e ON e.id = v.episode_id
+         WHERE (? = '' OR v.label LIKE ? OR v.provider LIKE ? OR c.title LIKE ?)
+         ORDER BY v.updated_at DESC LIMIT 250`,
+      ).all(search, `%${search}%`, `%${search}%`, `%${search}%`).map((row) => {
         const source = row as Record<string, unknown>;
         return { ...source, qualities: JSON.parse(String(source.qualities)), audio_languages: JSON.parse(String(source.audio_languages)) };
       });
@@ -260,10 +265,17 @@ export async function POST(request: Request, { params }: RouteContext) {
         }
         const label = requireString(body.label, "Source label", 100);
         const provider = requireString(body.provider, "Provider", 100);
-        const sourceType = requireEnum(body.source_type, "Source type", ["hosted_file", "approved_provider", "hls", "dash"] as const);
-        const reference = requireString(body.protected_reference, "Protected source reference", 2048);
+        const sourceType = requireEnum(body.source_type, "Source type", ["hosted_file", "approved_provider", "hls", "dash", "embed"] as const);
+        let reference = requireString(body.protected_reference, "Protected source reference", 2048);
         if (/^(javascript|data):/i.test(reference) || (reference.includes("://") && !/^https:\/\//i.test(reference))) {
           throw new AdminError("Source references must use HTTPS or a private storage key.", 400);
+        }
+        if (sourceType === "embed") {
+          try {
+            reference = validateEmbedUrl(reference, parseAllowedEmbedHosts(process.env.PLAYBACK_EMBED_HOSTS));
+          } catch (error) {
+            throw new AdminError(error instanceof Error ? error.message : "Embed URL is invalid.", 400);
+          }
         }
         if (/^https:\/\//i.test(reference)) {
           const parsed = new URL(reference);
@@ -277,7 +289,7 @@ export async function POST(request: Request, { params }: RouteContext) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', ?, ?, ?)`,
         ).run(id, contentId, episodeId, label, provider, sourceType, reference, qualities, languages, staff.id, timestamp, timestamp);
         writeAuditLog({ actorId: staff.id, action: "media.source.created", targetType: "video_source", targetId: id, summary: `Added video source ${label}.`, request });
-        return Response.json({ id, content_id: contentId, episode_id: episodeId, label, provider, source_type: sourceType, protected_reference: "Protected reference stored", status: "inactive", created_at: timestamp }, { status: 201 });
+        return Response.json({ id, content_id: contentId, episode_id: episodeId, label, provider, source_type: sourceType, protected_reference: "Protected reference stored", status: "inactive", is_default: false, created_at: timestamp }, { status: 201 });
       }
       case "taxonomy": {
         const kind = requireEnum(body.kind, "Type", ["genre", "category", "tag"] as const);

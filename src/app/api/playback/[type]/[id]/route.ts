@@ -28,6 +28,9 @@ export async function GET(request: Request, { params }: RouteContext) {
     if ((season === undefined) !== (episode === undefined)) {
       return Response.json({ error: "Season and episode must be provided together." }, { status: 400 });
     }
+    if (type === "series" && season === undefined) {
+      return Response.json({ error: "Series playback requires a season and episode." }, { status: 400 });
+    }
     if (type === "movie" && season !== undefined) {
       return Response.json({ error: "Movie playback does not accept a season or episode." }, { status: 400 });
     }
